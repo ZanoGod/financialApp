@@ -49,6 +49,7 @@ DB_DATABASE=cpaneluser_finance_app
 DB_USERNAME=cpaneluser_finance_user
 DB_PASSWORD=your_database_password
 DB_CHARSET=utf8mb4
+APP_TIMEZONE=Asia/Yangon
 
 JWT_SECRET=replace-with-a-long-random-secret
 JWT_ISSUER=personal-finance-api
@@ -69,6 +70,10 @@ php -r "echo password_hash('2468', PASSWORD_DEFAULT);"
 ```
 
 Put the output in `APP_PIN_HASH`. Leave `APP_PIN` empty when using the hash.
+
+Financial dates use `APP_TIMEZONE` (default `Asia/Yangon`), independently of the
+hosting server's timezone. A new period can start on the day the previous period
+closed; archived transactions stay assigned to their original period.
 
 ## 3. Build The Frontend
 
@@ -93,6 +98,19 @@ public_html/finance-app/
 
 The `public/.htaccess` file is copied into `dist/` during build and allows the
 React app to reload correctly on shared hosting.
+
+Set `VITE_API_BASE_URL` to the API's public URL. For the layout above
+(`public_html/api`), use `/api`; if the API is instead uploaded under
+`public_html/finance-app/api`, use `/finance-app/api`. The value is embedded
+when the frontend is built, so rebuild and re-upload `dist/` after changing it.
+
+Some shared-hosting security layers return a `humans_####=1` JavaScript cookie
+challenge to API calls, especially from VPN or proxy IP addresses. The app now
+handles that exact challenge and retries once. If the host continues to return
+a security page, contact the hosting provider and ask them to exempt the
+finance API endpoints from the JavaScript/ModSecurity challenge for legitimate
+VPN traffic. This challenge is generated before PHP runs and cannot be fixed in
+the API code itself.
 
 ## 4. PHP Version
 
