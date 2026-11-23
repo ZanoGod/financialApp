@@ -38,8 +38,8 @@ The PIN endpoint is `POST /api/auth/pin.php` with JSON:
 ```json
 {
   "pin": "1234",
-  "remember_hours": 48
+  "remember_hours": 72
 }
 ```
 
-`remember_hours` can be `24` or `48`.
+`remember_hours` can be `24` or `72`.

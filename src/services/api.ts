@@ -30,9 +30,16 @@ export const clearAuthToken = () => {
 
 export const getAuthToken = () => {
   const token = localStorage.getItem(TOKEN_KEY);
-  const expiresAt = Number(localStorage.getItem(TOKEN_EXPIRES_AT_KEY) ?? "0");
+  const storedExpiration = Number(
+    localStorage.getItem(TOKEN_EXPIRES_AT_KEY) ?? "0",
+  );
+  // Older app versions saved the server's Unix timestamp in seconds.
+  const expiresAt =
+    storedExpiration > 0 && storedExpiration < 1_000_000_000_000
+      ? storedExpiration * 1000
+      : storedExpiration;
 
-  if (!token || !expiresAt || Date.now() >= expiresAt * 1000) {
+  if (!token || !expiresAt || Date.now() >= expiresAt) {
     clearAuthToken();
     return null;
   }
@@ -40,9 +47,9 @@ export const getAuthToken = () => {
   return token;
 };
 
-export const setAuthToken = (token: string, expiresAt: number) => {
+export const setAuthToken = (token: string, expiresAtMs: number) => {
   localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAt));
+  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs));
 };
 
 const buildUrl = (endpoint: string) => {

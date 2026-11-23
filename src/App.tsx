@@ -19,8 +19,10 @@ import {
   Sun,
   Moon,
   Smartphone,
+  LoaderCircle,
 } from "lucide-react";
 import "./App.css";
+import { useToast } from "./components/toastContext";
 
 import {
   ApiError,
@@ -105,7 +107,7 @@ interface CategoryData {
 interface PinResponse {
   token: string;
   expires_at: number;
-  remember_hours: 24 | 48;
+  remember_hours: 24 | 72;
 }
 
 const formatMMK = (num: number) =>
@@ -144,6 +146,30 @@ const errorMessage = (error: unknown) => {
   return "Something went wrong.";
 };
 
+const LoadingButton = ({
+  children,
+  loading = false,
+  loadingLabel,
+  disabled,
+  className,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  loading?: boolean;
+  loadingLabel: React.ReactNode;
+}) => (
+  <button
+    {...props}
+    className={className}
+    disabled={disabled || loading}
+    aria-busy={loading || undefined}
+  >
+    <span className="action-button-content">
+      {loading && <LoaderCircle className="liquid-button-spinner" size={17} />}
+      <span>{loading ? loadingLabel : children}</span>
+    </span>
+  </button>
+);
+
 /* UPGRADED: Sleek Swipeable Item to prevent glass color bleed */
 const SwipeableItem = ({
   children,
@@ -151,14 +177,16 @@ const SwipeableItem = ({
   className = "",
 }: {
   children: React.ReactNode;
-  onDelete: () => void;
+  onDelete: () => void | Promise<void>;
   className?: string;
 }) => {
   const [startX, setStartX] = useState<number | null>(null);
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const start = (x: number) => {
+    if (deleting) return;
     setStartX(x);
     setDragging(true);
   };
@@ -169,9 +197,21 @@ const SwipeableItem = ({
   };
 
   const end = () => {
+    if (deleting) return;
     setDragging(false);
     setOffset(offset < -40 ? -80 : 0);
     setStartX(null);
+  };
+
+  const deleteItem = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete();
+    } finally {
+      setDeleting(false);
+      setOffset(0);
+    }
   };
 
   return (
@@ -182,11 +222,17 @@ const SwipeableItem = ({
         style={{ opacity: offset < -10 ? 1 : 0 }}
       >
         <button
-          onClick={onDelete}
+          onClick={deleteItem}
+          disabled={deleting}
           className="w-10 h-10 bg-red-500 rounded-full flex items-center justify-center text-white shadow-md active:scale-[0.96] transition-transform"
-          aria-label="Delete"
+          aria-label={deleting ? "Deleting" : "Delete"}
+          aria-busy={deleting || undefined}
         >
-          <Trash2 size={18} />
+          {deleting ? (
+            <LoaderCircle className="liquid-button-spinner" size={18} />
+          ) : (
+            <Trash2 size={18} />
+          )}
         </button>
       </div>
 
@@ -217,6 +263,7 @@ const TopBar = ({
   title,
   syncStatus,
   isError,
+  isSyncing,
   onSync,
   darkMode,
   onToggleTheme,
@@ -225,7 +272,8 @@ const TopBar = ({
   title: string;
   syncStatus: string;
   isError: boolean;
-  onSync: () => void;
+  isSyncing: boolean;
+  onSync: () => void | Promise<void>;
   darkMode: boolean;
   onToggleTheme: () => void;
   onInstallHelp: () => void;
@@ -252,14 +300,15 @@ const TopBar = ({
       </button>
       <button
         onClick={onSync}
-        disabled={syncStatus === "Syncing..."}
+        disabled={isSyncing || syncStatus === "Syncing..."}
         className="sync-button"
-        aria-label="Sync"
-        title="Sync data"
+        aria-label={isSyncing ? "Syncing data" : "Sync data"}
+        aria-busy={isSyncing || undefined}
+        title={isSyncing ? "Syncing data..." : "Sync data"}
       >
         <RefreshCw
           size={14}
-          className={syncStatus === "Syncing..." ? "animate-spin" : ""}
+          className={isSyncing ? "animate-spin" : ""}
         />
       </button>
       <span className={`sync-status ${isError ? "error" : ""}`}>
@@ -324,25 +373,32 @@ const BottomNav = ({
 const Sheet = ({
   children,
   onClose,
+  isBusy = false,
 }: {
   children: React.ReactNode;
   onClose: () => void;
+  isBusy?: boolean;
 }) => {
+  const requestClose = useCallback(() => {
+    if (!isBusy) onClose();
+  }, [isBusy, onClose]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [requestClose]);
 
   return (
     <div
       className="fixed inset-0 z-[80] bg-slate-950/45 backdrop-blur-md flex items-end justify-center transition-opacity"
       role="dialog"
       aria-modal="true"
+      aria-busy={isBusy || undefined}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
       <div className="finance-sheet" onMouseDown={(e) => e.stopPropagation()}>
@@ -370,34 +426,69 @@ const AddTransactionModal = ({
     category: string;
   }) => Promise<void>;
 }) => {
+  const { showToast } = useToast();
   const [type, setType] = useState("expense");
   const [amount, setAmount] = useState("");
   const [desc, setDesc] = useState("");
   const [account, setAccount] = useState("");
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setType("expense");
+    setAmount("");
+    setDesc("");
+    setAccount("");
+    setError("");
+  };
+
+  const close = () => {
+    if (isSubmitting) return;
+    resetForm();
+    onClose();
+  };
 
   if (!open) return null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const value = parseInputValue(amount);
-    if (!value || value <= 0) return;
+    if (!value || value <= 0) {
+      const message = "Enter a valid amount.";
+      setError(message);
+      showToast({ type: "error", message });
+      return;
+    }
 
-    await onAdd({
-      amount: value,
-      type,
-      desc,
-      account: account || accounts[0]?.name || "",
-      date: new Date().toISOString().slice(0, 10),
-      category: type === "expense" ? "General" : "Income",
-    });
-
-    setAmount("");
-    setDesc("");
-    onClose();
+    setError("");
+    setIsSubmitting(true);
+    try {
+      await onAdd({
+        amount: value,
+        type,
+        desc,
+        account: account || accounts[0]?.name || "",
+        date: new Date().toISOString().slice(0, 10),
+        category: type === "expense" ? "General" : "Income",
+      });
+      showToast({
+        type: "success",
+        message: type === "expense" ? "Expense recorded" : "Income saved",
+      });
+      resetForm();
+      onClose();
+    } catch (err) {
+      const message = errorMessage(err);
+      setError(message);
+      showToast({ type: "error", message: `Failed to save transaction: ${message}` });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <Sheet onClose={onClose}>
+    <Sheet onClose={close} isBusy={isSubmitting}>
       <div className="sheet-header">
         <div>
           <span className="sheet-eyebrow">TRANSACTION</span>
@@ -406,7 +497,8 @@ const AddTransactionModal = ({
         <button
           type="button"
           className="sheet-close"
-          onClick={onClose}
+          onClick={close}
+          disabled={isSubmitting}
           aria-label="Close transaction form"
         >
           <X size={18} />
@@ -424,6 +516,7 @@ const AddTransactionModal = ({
             aria-pressed={type === "expense"}
             className={type === "expense" ? "active expense" : ""}
             onClick={() => setType("expense")}
+            disabled={isSubmitting}
           >
             Expense
           </button>
@@ -432,6 +525,7 @@ const AddTransactionModal = ({
             aria-pressed={type === "income"}
             className={type === "income" ? "active income" : ""}
             onClick={() => setType("income")}
+            disabled={isSubmitting}
           >
             Income
           </button>
@@ -449,6 +543,7 @@ const AddTransactionModal = ({
             onChange={(e) => setAmount(formatInputValue(e.target.value))}
             placeholder="0"
             required
+            disabled={isSubmitting}
           />
         </div>
 
@@ -463,6 +558,7 @@ const AddTransactionModal = ({
             onChange={(e) => setDesc(e.target.value)}
             placeholder="e.g. Lunch"
             required
+            disabled={isSubmitting}
           />
         </div>
 
@@ -475,6 +571,7 @@ const AddTransactionModal = ({
             className="finance-input"
             value={account || accounts[0]?.name || ""}
             onChange={(e) => setAccount(e.target.value)}
+            disabled={isSubmitting}
           >
             {accounts.map((item) => (
               <option key={item.id} value={item.name}>
@@ -484,9 +581,16 @@ const AddTransactionModal = ({
           </select>
         </div>
 
-        <button className={`primary-action ${type}`} type="submit">
+        {error && <div className="form-error">{error}</div>}
+
+        <LoadingButton
+          className={`primary-action ${type}`}
+          type="submit"
+          loading={isSubmitting}
+          loadingLabel={type === "expense" ? "Saving expense..." : "Saving income..."}
+        >
           Add {type === "expense" ? "Expense" : "Income"}
-        </button>
+        </LoadingButton>
       </form>
     </Sheet>
   );
@@ -508,11 +612,27 @@ const TransferModal = ({
     desc: string;
   }) => Promise<void>;
 }) => {
+  const { showToast } = useToast();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
   const [desc, setDesc] = useState("");
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setFrom("");
+    setTo("");
+    setAmount("");
+    setDesc("");
+    setError("");
+  };
+
+  const close = () => {
+    if (isSubmitting) return;
+    resetForm();
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -521,17 +641,24 @@ const TransferModal = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const value = parseInputValue(amount);
 
     if (fromId === toId) {
-      setError("Choose two different accounts.");
+      const message = "Choose two different accounts.";
+      setError(message);
+      showToast({ type: "error", message });
       return;
     }
     if (!value || value <= 0) {
-      setError("Enter a valid amount.");
+      const message = "Enter a valid amount.";
+      setError(message);
+      showToast({ type: "error", message });
       return;
     }
 
+    setError("");
+    setIsSubmitting(true);
     try {
       await onTransfer({
         fromAccountId: Number(fromId),
@@ -539,14 +666,20 @@ const TransferModal = ({
         amount: value,
         desc,
       });
+      showToast({ type: "success", message: "Transfer completed" });
+      resetForm();
       onClose();
     } catch (err) {
-      setError(errorMessage(err));
+      const message = errorMessage(err);
+      setError(message);
+      showToast({ type: "error", message: `Transfer failed: ${message}` });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <Sheet onClose={onClose}>
+    <Sheet onClose={close} isBusy={isSubmitting}>
       <div className="sheet-header">
         <div>
           <span className="sheet-eyebrow">MONEY MOVEMENT</span>
@@ -554,72 +687,84 @@ const TransferModal = ({
         </div>
         <button
           className="sheet-close"
-          onClick={onClose}
+          onClick={close}
+          disabled={isSubmitting}
           aria-label="Close dialog"
         >
           <X size={18} />
         </button>
       </div>
 
-      {error && <div className="form-error">{error}</div>}
+      <>
+        {error && <div className="form-error">{error}</div>}
 
-      <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className="finance-label">From</label>
-          <select
-            className="finance-input"
-            value={fromId}
-            onChange={(e) => setFrom(e.target.value)}
-          >
-            {accounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} ({formatMMK(item.balance)} MMK)
-              </option>
-            ))}
-          </select>
-        </div>
+        <form onSubmit={submit} className="space-y-4">
+            <div>
+              <label className="finance-label">From</label>
+              <select
+                className="finance-input"
+                value={fromId}
+                onChange={(e) => setFrom(e.target.value)}
+                disabled={isSubmitting}
+              >
+                {accounts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({formatMMK(item.balance)} MMK)
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div>
-          <label className="finance-label">To</label>
-          <select
-            className="finance-input"
-            value={toId}
-            onChange={(e) => setTo(e.target.value)}
-          >
-            {accounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            <div>
+              <label className="finance-label">To</label>
+              <select
+                className="finance-input"
+                value={toId}
+                onChange={(e) => setTo(e.target.value)}
+                disabled={isSubmitting}
+              >
+                {accounts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div>
-          <label className="finance-label">Amount (MMK)</label>
-          <input
-            className="finance-input amount-input"
-            inputMode="numeric"
-            value={amount}
-            onChange={(e) => setAmount(formatInputValue(e.target.value))}
-            placeholder="0"
-            required
-          />
-        </div>
+            <div>
+              <label className="finance-label">Amount (MMK)</label>
+              <input
+                className="finance-input amount-input"
+                inputMode="numeric"
+                value={amount}
+                onChange={(e) => setAmount(formatInputValue(e.target.value))}
+                placeholder="0"
+                required
+                disabled={isSubmitting}
+              />
+            </div>
 
-        <div>
-          <label className="finance-label">Note</label>
-          <input
-            className="finance-input"
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            placeholder="Optional"
-          />
-        </div>
+            <div>
+              <label className="finance-label">Note</label>
+              <input
+                className="finance-input"
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                placeholder="Optional"
+                disabled={isSubmitting}
+              />
+            </div>
 
-        <button className="primary-action transfer" type="submit">
-          Confirm Transfer
-        </button>
-      </form>
+            <LoadingButton
+              className="primary-action transfer"
+              type="submit"
+              loading={isSubmitting}
+              loadingLabel="Transferring..."
+            >
+              Confirm Transfer
+            </LoadingButton>
+        </form>
+      </>
     </Sheet>
   );
 };
@@ -631,13 +776,15 @@ const PinScreen = ({
   onUnlocked: () => Promise<void>;
   darkMode: boolean;
 }) => {
+  const { showToast } = useToast();
   const [pin, setPin] = useState("");
-  const [remember, setRemember] = useState<24 | 48>(48);
+  const [remember, setRemember] = useState<24 | 72>(72);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setLoading(true);
 
@@ -647,10 +794,15 @@ const PinScreen = ({
         remember_hours: remember,
       });
 
-      setAuthToken(response.data.token, response.data.expires_at);
+      const expirationMs =
+        Date.now() +
+        (remember === 24 ? 24 * 60 * 60 * 1000 : 72 * 60 * 60 * 1000);
+      setAuthToken(response.data.token, expirationMs);
       await onUnlocked();
     } catch (err) {
-      setError(errorMessage(err));
+      const message = errorMessage(err);
+      setError(message);
+      showToast({ type: "error", message: `Could not unlock: ${message}` });
     } finally {
       setLoading(false);
     }
@@ -678,20 +830,22 @@ const PinScreen = ({
                   setPin(e.target.value.replace(/\D/g, "").slice(0, 4))
                 }
                 required
+                disabled={loading}
               />
             </div>
 
             <div>
               <label className="finance-label">Remember on this device</label>
               <div className="form-segment">
-                {[24, 48].map((hours) => (
+                {[24, 72].map((hours) => (
                   <button
                     type="button"
                     key={hours}
                     className={remember === hours ? "active" : ""}
-                    onClick={() => setRemember(hours as 24 | 48)}
+                    onClick={() => setRemember(hours as 24 | 72)}
+                    disabled={loading}
                   >
-                    {hours} hours
+                    {hours === 24 ? "1 Day (24 hours)" : "3 Days (72 hours)"}
                   </button>
                 ))}
               </div>
@@ -699,9 +853,14 @@ const PinScreen = ({
 
             {error && <div className="form-error">{error}</div>}
 
-            <button className="primary-action" disabled={loading} type="submit">
-              {loading ? "Unlocking..." : "Unlock"}
-            </button>
+            <LoadingButton
+              className="primary-action"
+              type="submit"
+              loading={loading}
+              loadingLabel="Unlocking..."
+            >
+              Unlock
+            </LoadingButton>
           </form>
         </div>
       </div>
@@ -709,7 +868,288 @@ const PinScreen = ({
   );
 };
 
+const SkeletonBlock = ({ className = "" }: { className?: string }) => (
+  <span aria-hidden="true" className={`skeleton-block ${className}`} />
+);
+
+const SkeletonTransactions = ({ count = 5 }: { count?: number }) => (
+  <div className="transaction-card skeleton-transaction-list">
+    {Array.from({ length: count }, (_, index) => (
+      <div
+        className={`transaction-row skeleton-transaction-row${index ? " transaction-divider" : ""}`}
+        key={index}
+      >
+        <SkeletonBlock className="skeleton-transaction-icon" />
+        <div className="skeleton-transaction-copy">
+          <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          <SkeletonBlock className="skeleton-line skeleton-line-short" />
+        </div>
+        <SkeletonBlock className="skeleton-line skeleton-amount" />
+      </div>
+    ))}
+  </div>
+);
+
+const ScreenSkeleton = ({
+  activeTab,
+  recordsTab,
+  planTab,
+  hasSelectedArchive,
+  hasSelectedMonthlySummary,
+  hasActivePeriod,
+}: {
+  activeTab: string;
+  recordsTab: "history" | "archive";
+  planTab: "loans" | "savings";
+  hasSelectedArchive: boolean;
+  hasSelectedMonthlySummary: boolean;
+  hasActivePeriod: boolean;
+}) => {
+  const accountRows = (count: number) =>
+    Array.from({ length: count }, (_, index) => (
+      <div className="account-list-card glass-surface skeleton-account-row" key={index}>
+        <SkeletonBlock className="skeleton-account-icon" />
+        <div className="skeleton-account-copy">
+          <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          <SkeletonBlock className="skeleton-line skeleton-line-short" />
+        </div>
+        <SkeletonBlock className="skeleton-line skeleton-account-balance" />
+      </div>
+    ));
+
+  let screen: React.ReactNode;
+
+  if (activeTab === "accounts") {
+    screen = (
+      <div className="page-content">
+        <div className="subheader-row skeleton-subheader-row">
+          <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          <div className="skeleton-actions">
+            <SkeletonBlock className="skeleton-pill" />
+            <SkeletonBlock className="skeleton-pill skeleton-pill-small" />
+          </div>
+        </div>
+        <div className="stack-list skeleton-account-list">{accountRows(5)}</div>
+      </div>
+    );
+  } else if (activeTab === "records" && recordsTab === "history") {
+    screen = (
+      <div className="records-page">
+        <div className="plans-segmented records-segmented skeleton-segmented">
+          <SkeletonBlock className="skeleton-segment" />
+          <SkeletonBlock className="skeleton-segment" />
+        </div>
+        <div className="page-content">
+          <div className="subheader-block skeleton-copy-heading">
+            <SkeletonBlock className="skeleton-line skeleton-heading" />
+            <SkeletonBlock className="skeleton-line skeleton-line-long" />
+          </div>
+          <div className="skeleton-filter-row">
+            {Array.from({ length: 4 }, (_, index) => (
+              <SkeletonBlock className="skeleton-filter" key={index} />
+            ))}
+          </div>
+          <SkeletonTransactions count={6} />
+        </div>
+      </div>
+    );
+  } else if (activeTab === "records") {
+    screen = (
+      <div className="records-page">
+        <div className="plans-segmented records-segmented skeleton-segmented">
+          <SkeletonBlock className="skeleton-segment" />
+          <SkeletonBlock className="skeleton-segment" />
+        </div>
+        <div className="page-content">
+          {hasSelectedArchive ? hasSelectedMonthlySummary ? (
+            <>
+              <SkeletonBlock className="skeleton-pill skeleton-back-button" />
+              <section className="legacy-summary-report">
+                <div className="archive-detail legacy-summary-detail skeleton-archive-detail">
+                  <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                  <SkeletonBlock className="skeleton-line skeleton-heading" />
+                  <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                  <div className="skeleton-archive-totals">
+                    {Array.from({ length: 3 }, (_, index) => (
+                      <div className="skeleton-archive-total" key={index}>
+                        <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                        <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {["Category breakdown", "Account balances at archive"].map((heading) => (
+                  <section className="legacy-breakdown" key={heading}>
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    {Array.from({ length: 3 }, (_, index) => (
+                      <div className="skeleton-breakdown-row" key={index}>
+                        <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                        <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                        <SkeletonBlock className="skeleton-line skeleton-breakdown-amount" />
+                      </div>
+                    ))}
+                  </section>
+                ))}
+              </section>
+            </>
+          ) : (
+            <>
+              <SkeletonBlock className="skeleton-pill skeleton-back-button" />
+              <section className="archive-detail glass-surface skeleton-archive-detail">
+                <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                <SkeletonBlock className="skeleton-line skeleton-heading" />
+                <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                <div className="skeleton-archive-totals">
+                  {Array.from({ length: 4 }, (_, index) => (
+                    <div className="skeleton-archive-total" key={index}>
+                      <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                      <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+              <SkeletonTransactions count={5} />
+            </>
+          ) : (
+            <>
+              {hasActivePeriod ? (
+                <section className="archive-close-card ios-glass-prominent skeleton-active-period">
+                  <SkeletonBlock className="skeleton-archive-icon" />
+                  <div className="skeleton-archive-copy">
+                    <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                  </div>
+                  <SkeletonBlock className="skeleton-pill skeleton-pill-close" />
+                </section>
+              ) : (
+                <section className="period-empty archive-start-card skeleton-start-period">
+                  <div className="skeleton-archive-copy">
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                  </div>
+                  <SkeletonBlock className="skeleton-pill" />
+                </section>
+              )}
+              <div className="subheader-block archive-heading skeleton-copy-heading">
+                <SkeletonBlock className="skeleton-line skeleton-heading" />
+                <SkeletonBlock className="skeleton-line skeleton-line-long" />
+              </div>
+              <div className="skeleton-archive-list">
+                {Array.from({ length: 3 }, (_, index) => (
+                  <div className="archive-card skeleton-archive-card" key={index}>
+                    <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                  </div>
+                ))}
+              </div>
+              <div className="subheader-block archive-heading skeleton-copy-heading">
+                <SkeletonBlock className="skeleton-line skeleton-heading" />
+                <SkeletonBlock className="skeleton-line skeleton-line-long" />
+              </div>
+              <div className="skeleton-archive-list">
+                {Array.from({ length: 2 }, (_, index) => (
+                  <div className="archive-card skeleton-archive-card" key={index}>
+                    <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-long" />
+                    <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  } else if (activeTab === "budgets") {
+    screen = (
+      <div className="page-content">
+        <div className="subheader-row skeleton-subheader-row">
+          <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          <SkeletonBlock className="skeleton-pill" />
+        </div>
+        <div className="plans-segmented glass-surface skeleton-plans-segmented">
+          <SkeletonBlock className="skeleton-segment" />
+          <SkeletonBlock className="skeleton-segment" />
+        </div>
+        <div
+          className={`stack-list skeleton-plan-list ${planTab === "savings" ? "skeleton-savings-list" : "skeleton-loans-list"}`}
+        >
+          {Array.from({ length: 4 }, (_, index) => (
+            <div
+              className={`plan-card glass-surface skeleton-plan-card ${planTab === "savings" ? "skeleton-savings-card" : "skeleton-loan-card"}`}
+              key={index}
+            >
+              <div className="skeleton-plan-heading">
+                {planTab === "savings" && (
+                  <SkeletonBlock className="skeleton-saving-icon" />
+                )}
+                <div className="skeleton-plan-copy">
+                  <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                  <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                </div>
+                <SkeletonBlock className="skeleton-edit-icon" />
+              </div>
+              <div className="skeleton-plan-values">
+                <SkeletonBlock className="skeleton-line skeleton-line-short" />
+                <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+              </div>
+              <SkeletonBlock className="skeleton-progress" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  } else {
+    screen = (
+      <div className="space-y-7 skeleton-home">
+        <section className="balance-card skeleton-balance-card">
+          <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          <SkeletonBlock className="skeleton-line skeleton-balance-value" />
+          <div className="skeleton-balance-stats">
+            <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+            <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+          </div>
+        </section>
+        <section>
+          <div className="section-heading skeleton-section-heading">
+            <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+            <SkeletonBlock className="skeleton-line skeleton-line-short" />
+          </div>
+          <div className="accounts-scroller skeleton-account-scroller">
+            {Array.from({ length: 3 }, (_, index) => (
+              <div className="account-card glass-surface skeleton-home-account" key={index}>
+                <SkeletonBlock className="skeleton-account-icon" />
+                <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+                <SkeletonBlock className="skeleton-line skeleton-line-short" />
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="px-4">
+          <div className="section-heading compact skeleton-section-heading">
+            <SkeletonBlock className="skeleton-line skeleton-line-medium" />
+            <SkeletonBlock className="skeleton-line skeleton-line-short" />
+          </div>
+          <SkeletonTransactions count={4} />
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="screen-skeleton" role="status" aria-label="Loading screen">
+      <span className="sr-only">Loading screen</span>
+      {screen}
+    </div>
+  );
+};
+
 export default function App() {
+  const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState("home");
   const [recordsTab, setRecordsTab] = useState<"history" | "archive">(
     "history",
@@ -741,9 +1181,11 @@ export default function App() {
   const [online, setOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<Event | null>(null);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [isInstalling, setIsInstalling] = useState(false);
 
-  const [unlocked, setUnlocked] = useState(false);
+  const [unlocked, setUnlocked] = useState(() => Boolean(getAuthToken()));
   const [initializing, setInitializing] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncStatus, setSyncStatus] = useState("Connecting...");
   const [isError, setIsError] = useState(false);
 
@@ -756,12 +1198,14 @@ export default function App() {
   const [accountName, setAccountName] = useState("");
   const [accountType, setAccountType] = useState("bank");
   const [accountBalance, setAccountBalance] = useState("");
+  const [isAccountSubmitting, setIsAccountSubmitting] = useState(false);
 
   const [loanEditingId, setLoanEditingId] = useState<number | null>(null);
   const [loanName, setLoanName] = useState("");
   const [loanType, setLoanType] = useState("borrowed");
   const [loanTotal, setLoanTotal] = useState("");
   const [loanRemaining, setLoanRemaining] = useState("");
+  const [isLoanSubmitting, setIsLoanSubmitting] = useState(false);
 
   const [planTab, setPlanTab] = useState<"loans" | "savings">("loans");
 
@@ -770,6 +1214,7 @@ export default function App() {
   const [savingTarget, setSavingTarget] = useState("");
   const [savingSaved, setSavingSaved] = useState("");
   const [savingDate, setSavingDate] = useState("");
+  const [isSavingSubmitting, setIsSavingSubmitting] = useState(false);
 
   const loadFinanceData = useCallback(async () => {
     setSyncStatus("Syncing...");
@@ -848,12 +1293,15 @@ export default function App() {
     setPeriodError("");
     try {
       await api.post("periods/close.php", {});
-      setPeriodModal(false);
       await loadFinanceData();
+      setPeriodModal(false);
       setRecordsTab("archive");
       setActiveTab("records");
+      showToast({ type: "success", message: "Month archived" });
     } catch (error) {
-      setPeriodError(errorMessage(error));
+      const message = errorMessage(error);
+      setPeriodError(message);
+      showToast({ type: "error", message: `Could not close month: ${message}` });
     } finally {
       setPeriodBusy(false);
     }
@@ -865,10 +1313,13 @@ export default function App() {
     setPeriodError("");
     try {
       await api.post("periods/create.php", {});
-      setPeriodModal(false);
       await loadFinanceData();
+      setPeriodModal(false);
+      showToast({ type: "success", message: "New month started" });
     } catch (error) {
-      setPeriodError(errorMessage(error));
+      const message = errorMessage(error);
+      setPeriodError(message);
+      showToast({ type: "error", message: `Could not start month: ${message}` });
     } finally {
       setPeriodBusy(false);
     }
@@ -887,6 +1338,7 @@ export default function App() {
         setUnlocked(true);
       } catch {
         clearAuthToken();
+        setUnlocked(false);
         setSyncStatus("PIN required");
       } finally {
         setInitializing(false);
@@ -927,54 +1379,65 @@ export default function App() {
   }, [unlocked, loadFinanceData]);
 
   const deleteTransaction = async (id: number) => {
-    const old = transactions;
-    setTransactions((items) => items.filter((item) => item.id !== id));
     try {
       const response = await api.delete<{ accounts: AccountData[] }>(
         `transactions/delete.php?id=${id}`,
       );
+      setTransactions((items) => items.filter((item) => item.id !== id));
       setAccounts(response.data.accounts);
-    } catch {
-      setTransactions(old);
+      showToast({ type: "success", message: "Transaction deleted" });
+    } catch (error) {
       setIsError(true);
       setSyncStatus("API Error");
+      showToast({
+        type: "error",
+        message: `Could not delete transaction: ${errorMessage(error)}`,
+      });
     }
   };
 
   const deleteAccount = async (id: number) => {
-    const old = accounts;
-    setAccounts((items) => items.filter((item) => item.id !== id));
     try {
       await api.delete(`accounts/delete.php?id=${id}`);
-      await loadFinanceData();
-    } catch {
-      setAccounts(old);
+      setAccounts((items) => items.filter((item) => item.id !== id));
+      showToast({ type: "success", message: "Account deleted" });
+    } catch (error) {
       setIsError(true);
       setSyncStatus("API Error");
+      showToast({
+        type: "error",
+        message: `Could not delete account: ${errorMessage(error)}`,
+      });
     }
   };
 
   const deleteLoan = async (id: number) => {
-    const old = loans;
-    setLoans((items) => items.filter((item) => item.id !== id));
     try {
       await api.delete(`loans/delete.php?id=${id}`);
-    } catch {
-      setLoans(old);
+      setLoans((items) => items.filter((item) => item.id !== id));
+      showToast({ type: "success", message: "Loan deleted" });
+    } catch (error) {
       setIsError(true);
       setSyncStatus("API Error");
+      showToast({
+        type: "error",
+        message: `Could not delete loan: ${errorMessage(error)}`,
+      });
     }
   };
 
   const deleteSaving = async (id: number) => {
-    const old = savings;
-    setSavings((items) => items.filter((item) => item.id !== id));
     try {
       await api.delete(`savings/delete.php?id=${id}`);
-    } catch {
-      setSavings(old);
+      setSavings((items) => items.filter((item) => item.id !== id));
+      showToast({ type: "success", message: "Savings goal deleted" });
+    } catch (error) {
       setIsError(true);
       setSyncStatus("API Error");
+      showToast({
+        type: "error",
+        message: `Could not delete savings goal: ${errorMessage(error)}`,
+      });
     }
   };
 
@@ -1027,22 +1490,38 @@ export default function App() {
 
   const createAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAccountSubmitting) return;
     const balance = parseInputValue(accountBalance);
-    if (!accountName.trim() || balance < 0) return;
+    if (!accountName.trim() || balance < 0) {
+      showToast({ type: "error", message: "Enter a valid account name and balance." });
+      return;
+    }
 
-    const response = await api.post<{ account: AccountData }>(
-      "accounts/create.php",
-      {
-        name: accountName.trim(),
-        balance,
-        type: accountType,
-      },
-    );
+    setIsAccountSubmitting(true);
+    try {
+      const response = await api.post<{ account: AccountData }>(
+        "accounts/create.php",
+        {
+          name: accountName.trim(),
+          balance,
+          type: accountType,
+        },
+      );
 
-    setAccounts((items) => [...items, response.data.account]);
-    setAccountModal(false);
-    setAccountName("");
-    setAccountBalance("");
+      setAccounts((items) => [...items, response.data.account]);
+      setAccountModal(false);
+      setAccountName("");
+      setAccountType("bank");
+      setAccountBalance("");
+      showToast({ type: "success", message: "Account created" });
+    } catch (error) {
+      showToast({
+        type: "error",
+        message: `Could not create account: ${errorMessage(error)}`,
+      });
+    } finally {
+      setIsAccountSubmitting(false);
+    }
   };
 
   const resetLoan = () => {
@@ -1064,11 +1543,13 @@ export default function App() {
 
   const saveLoan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoanSubmitting) return;
     const total = parseInputValue(loanTotal);
     const remaining =
       loanRemaining.trim() === "" ? total : parseInputValue(loanRemaining);
 
     if (!loanName.trim() || total <= 0 || remaining < 0 || remaining > total) {
+      showToast({ type: "error", message: "Enter valid loan details." });
       return;
     }
 
@@ -1079,26 +1560,41 @@ export default function App() {
       type: loanType,
     };
 
-    const response =
-      loanEditingId === null
-        ? await api.post<{ loan: LoanData }>("loans/create.php", payload)
-        : await api.put<{ loan: LoanData }>(
-            `loans/update.php?id=${loanEditingId}`,
-            payload,
-          );
+    const isEditing = loanEditingId !== null;
+    setIsLoanSubmitting(true);
+    try {
+      const response =
+        loanEditingId === null
+          ? await api.post<{ loan: LoanData }>("loans/create.php", payload)
+          : await api.put<{ loan: LoanData }>(
+              `loans/update.php?id=${loanEditingId}`,
+              payload,
+            );
 
-    if (loanEditingId === null) {
-      setLoans((items) => [...items, response.data.loan]);
-    } else {
-      setLoans((items) =>
-        items.map((item) =>
-          item.id === loanEditingId ? response.data.loan : item,
-        ),
-      );
+      if (loanEditingId === null) {
+        setLoans((items) => [...items, response.data.loan]);
+      } else {
+        setLoans((items) =>
+          items.map((item) =>
+            item.id === loanEditingId ? response.data.loan : item,
+          ),
+        );
+      }
+
+      setLoanModal(false);
+      resetLoan();
+      showToast({
+        type: "success",
+        message: isEditing ? "Loan updated" : "Loan created",
+      });
+    } catch (error) {
+      showToast({
+        type: "error",
+        message: `Could not save loan: ${errorMessage(error)}`,
+      });
+    } finally {
+      setIsLoanSubmitting(false);
     }
-
-    setLoanModal(false);
-    resetLoan();
   };
 
   const resetSaving = () => {
@@ -1120,10 +1616,12 @@ export default function App() {
 
   const saveSaving = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingSubmitting) return;
     const target = parseInputValue(savingTarget);
     const saved = parseInputValue(savingSaved);
 
     if (!savingName.trim() || target <= 0 || saved < 0 || saved > target) {
+      showToast({ type: "error", message: "Enter valid savings goal details." });
       return;
     }
 
@@ -1134,26 +1632,41 @@ export default function App() {
       target_date: savingDate || null,
     };
 
-    const response =
-      savingEditingId === null
-        ? await api.post<{ saving: SavingsData }>("savings/create.php", payload)
-        : await api.put<{ saving: SavingsData }>(
-            `savings/update.php?id=${savingEditingId}`,
-            payload,
-          );
+    const isEditing = savingEditingId !== null;
+    setIsSavingSubmitting(true);
+    try {
+      const response =
+        savingEditingId === null
+          ? await api.post<{ saving: SavingsData }>("savings/create.php", payload)
+          : await api.put<{ saving: SavingsData }>(
+              `savings/update.php?id=${savingEditingId}`,
+              payload,
+            );
 
-    if (savingEditingId === null) {
-      setSavings((items) => [...items, response.data.saving]);
-    } else {
-      setSavings((items) =>
-        items.map((item) =>
-          item.id === savingEditingId ? response.data.saving : item,
-        ),
-      );
+      if (savingEditingId === null) {
+        setSavings((items) => [...items, response.data.saving]);
+      } else {
+        setSavings((items) =>
+          items.map((item) =>
+            item.id === savingEditingId ? response.data.saving : item,
+          ),
+        );
+      }
+
+      setSavingsModal(false);
+      resetSaving();
+      showToast({
+        type: "success",
+        message: isEditing ? "Savings goal updated" : "Savings goal created",
+      });
+    } catch (error) {
+      showToast({
+        type: "error",
+        message: `Could not save savings goal: ${errorMessage(error)}`,
+      });
+    } finally {
+      setIsSavingSubmitting(false);
     }
-
-    setSavingsModal(false);
-    resetSaving();
   };
 
   const totalBalance = accounts.reduce((sum, item) => sum + item.balance, 0);
@@ -1455,9 +1968,13 @@ export default function App() {
                 stay saved.
               </p>
             </div>
-            <button onClick={startPeriod}>
-              {periodBusy ? "Starting…" : "Start Month"}
-            </button>
+            <LoadingButton
+              onClick={startPeriod}
+              loading={periodBusy}
+              loadingLabel="Starting..."
+            >
+              Start Month
+            </LoadingButton>
           </section>
         ))}
       {periodError && (
@@ -1857,7 +2374,7 @@ export default function App() {
     </div>
   );
 
-  if (initializing) {
+  if (initializing && !unlocked) {
     return (
       <div className={`app-outer${darkMode ? " dark" : ""}`}>
         <div className="app-shell loading-shell">
@@ -1874,12 +2391,15 @@ export default function App() {
         darkMode={darkMode}
         onUnlocked={async () => {
           setInitializing(true);
+          setUnlocked(true);
           try {
             await loadFinanceData();
-            setUnlocked(true);
-          } catch {
+            showToast({ type: "success", message: "Unlocked" });
+          } catch (error) {
+            setUnlocked(false);
             setSyncStatus("API Error");
             setIsError(true);
+            throw error;
           } finally {
             setInitializing(false);
           }
@@ -1896,6 +2416,19 @@ export default function App() {
     savingsModal ||
     periodModal;
 
+  const refreshDataManually = async () => {
+    if (isRefreshing || syncStatus === "Syncing...") return;
+    setIsRefreshing(true);
+    try {
+      await loadFinanceData();
+    } catch {
+      setSyncStatus("API Error");
+      setIsError(true);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   return (
     <div className={`app-outer${darkMode ? " dark" : ""}`}>
       <div
@@ -1905,15 +2438,11 @@ export default function App() {
           title={title}
           syncStatus={syncStatus}
           isError={isError}
+          isSyncing={isRefreshing}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((value) => !value)}
           onInstallHelp={() => setShowInstallHelp(true)}
-          onSync={() =>
-            loadFinanceData().catch(() => {
-              setSyncStatus("API Error");
-              setIsError(true);
-            })
-          }
+          onSync={refreshDataManually}
         />
 
         <main className="app-scroll hide-scrollbar">
@@ -1923,49 +2452,77 @@ export default function App() {
             </div>
           )}
           {installPrompt && (
-            <button
+            <LoadingButton
               className="install-banner"
               onClick={async () => {
+                if (isInstalling) return;
+                setIsInstalling(true);
                 const prompt = installPrompt as Event & {
                   prompt?: () => Promise<void>;
                 };
-                await prompt.prompt?.();
-                setInstallPrompt(null);
+                try {
+                  await prompt.prompt?.();
+                  setInstallPrompt(null);
+                } catch (error) {
+                  showToast({
+                    type: "error",
+                    message: `Could not open installation prompt: ${errorMessage(error)}`,
+                  });
+                } finally {
+                  setIsInstalling(false);
+                }
               }}
+              loading={isInstalling}
+              loadingLabel="Opening install prompt..."
             >
               Install MyFinanceApp
-            </button>
+            </LoadingButton>
           )}
-          {activeTab === "home" && renderHome()}
-          {activeTab === "accounts" && renderAccounts()}
-          {activeTab === "records" && (
-            <div className="records-page">
-              <div className="plans-segmented records-segmented">
-                <button
-                  className={recordsTab === "history" ? "active" : ""}
-                  onClick={() => {
-                    setRecordsTab("history");
-                    setSelectedPeriod(null);
-                    setSelectedMonthlySummary(null);
-                  }}
-                >
-                  History
-                </button>
-                <button
-                  className={recordsTab === "archive" ? "active" : ""}
-                  onClick={() => {
-                    setRecordsTab("archive");
-                    setSelectedPeriod(null);
-                    setSelectedMonthlySummary(null);
-                  }}
-                >
-                  Archive
-                </button>
-              </div>
-              {recordsTab === "history" ? renderHistory() : renderArchive()}
-            </div>
+          {initializing || isRefreshing ? (
+            <ScreenSkeleton
+              activeTab={activeTab}
+              recordsTab={recordsTab}
+              planTab={planTab}
+              hasSelectedArchive={Boolean(
+                selectedPeriod || selectedMonthlySummary,
+              )}
+              hasSelectedMonthlySummary={Boolean(selectedMonthlySummary)}
+              hasActivePeriod={Boolean(activePeriod)}
+            />
+          ) : (
+            <>
+              {activeTab === "home" && renderHome()}
+              {activeTab === "accounts" && renderAccounts()}
+              {activeTab === "records" && (
+                <div className="records-page">
+                  <div className="plans-segmented records-segmented">
+                    <button
+                      className={recordsTab === "history" ? "active" : ""}
+                      onClick={() => {
+                        setRecordsTab("history");
+                        setSelectedPeriod(null);
+                        setSelectedMonthlySummary(null);
+                      }}
+                    >
+                      History
+                    </button>
+                    <button
+                      className={recordsTab === "archive" ? "active" : ""}
+                      onClick={() => {
+                        setRecordsTab("archive");
+                        setSelectedPeriod(null);
+                        setSelectedMonthlySummary(null);
+                      }}
+                    >
+                      Archive
+                    </button>
+                  </div>
+                  {recordsTab === "history" ? renderHistory() : renderArchive()}
+                </div>
+              )}
+              {activeTab === "budgets" && renderPlans()}
+            </>
           )}
-          {activeTab === "budgets" && renderPlans()}
         </main>
 
         {!anyModal && (
@@ -2016,7 +2573,12 @@ export default function App() {
         )}
 
         {periodModal && (
-          <Sheet onClose={() => setPeriodModal(false)}>
+          <Sheet
+            onClose={() => {
+              if (!periodBusy) setPeriodModal(false);
+            }}
+            isBusy={periodBusy}
+          >
             <div className="sheet-header">
               <div>
                 <span className="sheet-eyebrow">MONTH SUMMARY</span>
@@ -2024,7 +2586,10 @@ export default function App() {
               </div>
               <button
                 className="sheet-close"
-                onClick={() => setPeriodModal(false)}
+                onClick={() => {
+                  if (!periodBusy) setPeriodModal(false);
+                }}
+                disabled={periodBusy}
               >
                 <X size={18} />
               </button>
@@ -2038,17 +2603,19 @@ export default function App() {
               <span>{periodTransactions.length} transactions</span>
             </div>
             {periodError && <div className="form-error">{periodError}</div>}
-            <button
+            <LoadingButton
               className="primary-action period-close-action"
-              disabled={periodBusy}
               onClick={closeMonth}
+              loading={periodBusy}
+              loadingLabel="Archiving..."
             >
-              {periodBusy ? "Archiving…" : "Confirm Close Month"}
-            </button>
+              Confirm Close Month
+            </LoadingButton>
           </Sheet>
         )}
 
         <AddTransactionModal
+          key={addOpen ? "open" : "closed"}
           open={addOpen}
           accounts={accounts}
           onClose={() => setAddOpen(false)}
@@ -2056,6 +2623,7 @@ export default function App() {
         />
 
         <TransferModal
+          key={transferOpen ? "open" : "closed"}
           open={transferOpen}
           accounts={accounts}
           onClose={() => setTransferOpen(false)}
@@ -2063,7 +2631,12 @@ export default function App() {
         />
 
         {accountModal && (
-          <Sheet onClose={() => setAccountModal(false)}>
+          <Sheet
+            onClose={() => {
+              if (!isAccountSubmitting) setAccountModal(false);
+            }}
+            isBusy={isAccountSubmitting}
+          >
             <div className="sheet-header">
               <div>
                 <span className="sheet-eyebrow">ACCOUNT</span>
@@ -2071,7 +2644,10 @@ export default function App() {
               </div>
               <button
                 className="sheet-close"
-                onClick={() => setAccountModal(false)}
+                onClick={() => {
+                  if (!isAccountSubmitting) setAccountModal(false);
+                }}
+                disabled={isAccountSubmitting}
               >
                 <X size={18} />
               </button>
@@ -2086,6 +2662,7 @@ export default function App() {
                   onChange={(e) => setAccountName(e.target.value)}
                   placeholder="e.g. KBZPAY"
                   required
+                  disabled={isAccountSubmitting}
                 />
               </div>
 
@@ -2100,6 +2677,7 @@ export default function App() {
                   }
                   placeholder="0"
                   required
+                  disabled={isAccountSubmitting}
                 />
               </div>
 
@@ -2109,6 +2687,7 @@ export default function App() {
                   className="finance-input"
                   value={accountType}
                   onChange={(e) => setAccountType(e.target.value)}
+                  disabled={isAccountSubmitting}
                 >
                   <option value="bank">Traditional Bank</option>
                   <option value="cash">Physical Cash</option>
@@ -2116,9 +2695,14 @@ export default function App() {
                 </select>
               </div>
 
-              <button className="primary-action" type="submit">
+              <LoadingButton
+                className="primary-action"
+                type="submit"
+                loading={isAccountSubmitting}
+                loadingLabel="Creating account..."
+              >
                 Create Account
-              </button>
+              </LoadingButton>
             </form>
           </Sheet>
         )}
@@ -2126,9 +2710,11 @@ export default function App() {
         {loanModal && (
           <Sheet
             onClose={() => {
+              if (isLoanSubmitting) return;
               setLoanModal(false);
               resetLoan();
             }}
+            isBusy={isLoanSubmitting}
           >
             <div className="sheet-header">
               <div>
@@ -2138,9 +2724,11 @@ export default function App() {
               <button
                 className="sheet-close"
                 onClick={() => {
+                  if (isLoanSubmitting) return;
                   setLoanModal(false);
                   resetLoan();
                 }}
+                disabled={isLoanSubmitting}
               >
                 <X size={18} />
               </button>
@@ -2155,6 +2743,7 @@ export default function App() {
                   onChange={(e) => setLoanName(e.target.value)}
                   placeholder="e.g. Loan from John"
                   required
+                  disabled={isLoanSubmitting}
                 />
               </div>
 
@@ -2164,6 +2753,7 @@ export default function App() {
                   className="finance-input"
                   value={loanType}
                   onChange={(e) => setLoanType(e.target.value)}
+                  disabled={isLoanSubmitting}
                 >
                   <option value="borrowed">I borrowed money</option>
                   <option value="lent">I lent money</option>
@@ -2182,6 +2772,7 @@ export default function App() {
                     }
                     placeholder="0"
                     required
+                    disabled={isLoanSubmitting}
                   />
                 </div>
                 <div>
@@ -2194,13 +2785,19 @@ export default function App() {
                       setLoanRemaining(formatInputValue(e.target.value))
                     }
                     placeholder="Same as total"
+                    disabled={isLoanSubmitting}
                   />
                 </div>
               </div>
 
-              <button className="primary-action" type="submit">
+              <LoadingButton
+                className="primary-action"
+                type="submit"
+                loading={isLoanSubmitting}
+                loadingLabel={loanEditingId ? "Saving changes..." : "Creating loan..."}
+              >
                 {loanEditingId ? "Save Changes" : "Create Loan"}
-              </button>
+              </LoadingButton>
             </form>
           </Sheet>
         )}
@@ -2208,9 +2805,11 @@ export default function App() {
         {savingsModal && (
           <Sheet
             onClose={() => {
+              if (isSavingSubmitting) return;
               setSavingsModal(false);
               resetSaving();
             }}
+            isBusy={isSavingSubmitting}
           >
             <div className="sheet-header">
               <div>
@@ -2222,9 +2821,11 @@ export default function App() {
               <button
                 className="sheet-close"
                 onClick={() => {
+                  if (isSavingSubmitting) return;
                   setSavingsModal(false);
                   resetSaving();
                 }}
+                disabled={isSavingSubmitting}
               >
                 <X size={18} />
               </button>
@@ -2239,6 +2840,7 @@ export default function App() {
                   onChange={(e) => setSavingName(e.target.value)}
                   placeholder="e.g. New iPhone"
                   required
+                  disabled={isSavingSubmitting}
                 />
               </div>
 
@@ -2253,6 +2855,7 @@ export default function App() {
                   }
                   placeholder="1,000,000"
                   required
+                  disabled={isSavingSubmitting}
                 />
               </div>
 
@@ -2266,6 +2869,7 @@ export default function App() {
                     setSavingSaved(formatInputValue(e.target.value))
                   }
                   placeholder="0"
+                  disabled={isSavingSubmitting}
                 />
               </div>
 
@@ -2276,12 +2880,18 @@ export default function App() {
                   type="date"
                   value={savingDate}
                   onChange={(e) => setSavingDate(e.target.value)}
+                  disabled={isSavingSubmitting}
                 />
               </div>
 
-              <button className="primary-action savings-action" type="submit">
+              <LoadingButton
+                className="primary-action savings-action"
+                type="submit"
+                loading={isSavingSubmitting}
+                loadingLabel={savingEditingId ? "Saving changes..." : "Creating goal..."}
+              >
                 {savingEditingId ? "Save Changes" : "Create Savings Goal"}
-              </button>
+              </LoadingButton>
             </form>
           </Sheet>
         )}

@@ -1795,6 +1795,29 @@ select.finance-input {
   transform: translateY(-1px) translateZ(0);
 }
 
+.action-button-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.liquid-button-spinner {
+  flex: 0 0 auto;
+  animation: liquidButtonSpin 0.72s linear infinite;
+  filter: drop-shadow(0 1px 3px rgba(255, 255, 255, 0.32));
+}
+
+.primary-action[aria-busy="true"] {
+  filter: saturate(0.9) brightness(0.96);
+}
+
+@keyframes liquidButtonSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .primary-action.expense {
   background: linear-gradient(135deg, #ef4444, #e11d48);
   box-shadow:
@@ -1855,6 +1878,162 @@ select.finance-input {
   color: #fecaca;
   background: rgba(127, 29, 29, 0.45);
   border-color: rgba(248, 113, 113, 0.35);
+}
+
+/* Global Dynamic Island notification layer — rendered in a portal above sheets. */
+.dynamic-island-layer {
+  position: fixed;
+  z-index: 220;
+  top: max(10px, calc(env(safe-area-inset-top, 0px) + 10px));
+  right: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 14px;
+  pointer-events: none;
+}
+
+.dynamic-island {
+  width: fit-content;
+  max-width: min(420px, calc(100vw - 28px));
+  min-height: 46px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 8px 9px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 999px;
+  color: #0f172a;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(235, 242, 255, 0.66)),
+    rgba(255, 255, 255, 0.76);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+    0 18px 38px -12px rgba(15, 23, 42, 0.32),
+    0 7px 16px -8px rgba(15, 23, 42, 0.2);
+  pointer-events: auto;
+  transform-origin: top center;
+  will-change: transform, opacity;
+  animation: dynamicIslandEnter 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dynamic-island:hover {
+  border-color: rgba(79, 70, 229, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36),
+    0 21px 42px -12px rgba(15, 23, 42, 0.36),
+    0 8px 18px -8px rgba(15, 23, 42, 0.22);
+}
+
+.dynamic-island.is-leaving {
+  pointer-events: none;
+  animation: dynamicIslandExit 0.26s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.dynamic-island-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(79, 70, 229, 0.12);
+  color: #4f46e5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dynamic-island--success .dynamic-island-icon {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.dynamic-island--error .dynamic-island-icon {
+  color: #e11d48;
+  background: rgba(251, 113, 133, 0.16);
+}
+
+.dynamic-island-message {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -0.012em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dynamic-island-spinner {
+  animation: liquidButtonSpin 0.78s linear infinite;
+}
+
+html.dark .dynamic-island {
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f8fafc;
+  background:
+    linear-gradient(135deg, rgba(39, 49, 75, 0.88), rgba(12, 18, 33, 0.76)),
+    rgba(17, 24, 39, 0.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 20px 42px -11px rgba(0, 0, 0, 0.78),
+    0 8px 18px -8px rgba(0, 0, 0, 0.62);
+}
+
+html.dark .dynamic-island:hover {
+  border-color: rgba(165, 180, 252, 0.42);
+}
+
+html.dark .dynamic-island-icon {
+  color: #a5b4fc;
+  background: rgba(129, 140, 248, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+html.dark .dynamic-island--success .dynamic-island-icon {
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.17);
+}
+
+html.dark .dynamic-island--error .dynamic-island-icon {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.18);
+}
+
+@keyframes dynamicIslandEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scaleX(0.48) scaleY(0.74);
+  }
+
+  68% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scaleX(1.025) scaleY(1.02);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes dynamicIslandExit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translate3d(0, -20px, 0) scaleX(0.58) scaleY(0.78);
+  }
 }
 
 /* Banners & Install Help */
@@ -1981,6 +2160,459 @@ select.finance-input {
   color: var(--muted);
   font-size: 13px;
   font-weight: 700;
+}
+
+/* Liquid Glass placeholders adapt to the active screen and theme. */
+.screen-skeleton {
+  min-height: 100%;
+  animation: skeletonFadeIn 0.16s ease-out;
+}
+
+.skeleton-block {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  isolation: isolate;
+}
+
+.skeleton-block::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  transform: translateX(-105%);
+  background: linear-gradient(
+    100deg,
+    transparent 15%,
+    rgba(255, 255, 255, 0.42) 48%,
+    transparent 82%
+  );
+  animation: skeletonShimmer 1.35s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 12px;
+  border-radius: 7px;
+}
+
+.skeleton-line-short {
+  width: 34%;
+}
+
+.skeleton-line-medium {
+  width: 62%;
+}
+
+.skeleton-line-long {
+  width: 88%;
+}
+
+.skeleton-heading {
+  width: 42%;
+  height: 20px;
+  margin-bottom: 7px;
+}
+
+.skeleton-balance-card {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton-balance-card > .skeleton-line:first-child {
+  width: 48%;
+  height: 11px;
+}
+
+.skeleton-balance-card .skeleton-block {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.skeleton-balance-card .skeleton-block::after,
+.skeleton-active-period .skeleton-block::after {
+  background: linear-gradient(
+    100deg,
+    transparent 12%,
+    rgba(255, 255, 255, 0.34) 48%,
+    transparent 84%
+  );
+}
+
+.skeleton-balance-value {
+  width: 64%;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.skeleton-balance-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.skeleton-balance-stats .skeleton-block {
+  width: 100%;
+  height: 62px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 17px;
+}
+
+.skeleton-section-heading {
+  min-height: 29px;
+}
+
+.skeleton-account-scroller {
+  align-items: stretch;
+}
+
+.skeleton-home-account {
+  align-items: flex-start;
+}
+
+.skeleton-account-icon,
+.skeleton-transaction-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+}
+
+.skeleton-home-account > .skeleton-line {
+  width: 82%;
+  height: 11px;
+}
+
+.skeleton-home-account > .skeleton-line:last-child {
+  width: 64%;
+  height: 16px;
+}
+
+.skeleton-transaction-list {
+  width: 100%;
+}
+
+.skeleton-transaction-row {
+  pointer-events: none;
+}
+
+.skeleton-transaction-copy,
+.skeleton-account-copy,
+.skeleton-plan-copy {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
+.skeleton-transaction-row .skeleton-line-medium {
+  width: 58%;
+}
+
+.skeleton-transaction-row .skeleton-line-short {
+  width: 76%;
+  height: 10px;
+}
+
+.skeleton-amount {
+  width: 54px;
+  height: 15px;
+}
+
+.skeleton-subheader-row {
+  min-height: 40px;
+}
+
+.skeleton-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.skeleton-pill {
+  width: 88px;
+  height: 38px;
+  border-radius: 13px;
+}
+
+.skeleton-pill-small {
+  width: 58px;
+}
+
+.skeleton-account-list {
+  gap: 12px;
+}
+
+.skeleton-account-row {
+  pointer-events: none;
+}
+
+.skeleton-account-balance {
+  width: 76px;
+  height: 15px;
+}
+
+.skeleton-segmented {
+  pointer-events: none;
+}
+
+.skeleton-segment {
+  width: 100%;
+  height: 40px;
+  border-radius: 13px;
+}
+
+.skeleton-copy-heading {
+  padding: 2px 0 4px;
+}
+
+.skeleton-filter-row {
+  display: flex;
+  gap: 7px;
+  overflow: hidden;
+  margin: 0 0 14px;
+}
+
+.skeleton-filter {
+  width: 64px;
+  height: 32px;
+  border-radius: 999px;
+}
+
+.skeleton-active-period {
+  pointer-events: none;
+}
+
+.skeleton-archive-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.skeleton-archive-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 8px;
+}
+
+.skeleton-archive-copy .skeleton-line:first-child {
+  width: 46%;
+  height: 10px;
+}
+
+.skeleton-archive-copy .skeleton-line:nth-child(2) {
+  width: 60%;
+  height: 17px;
+}
+
+.skeleton-archive-copy .skeleton-line:nth-child(3) {
+  width: 74%;
+  height: 11px;
+}
+
+.skeleton-pill-close {
+  width: 82px;
+  height: 36px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.skeleton-start-period .skeleton-archive-copy .skeleton-line {
+  background: var(--surface-subtle);
+}
+
+.skeleton-start-period .skeleton-archive-copy .skeleton-line:first-child {
+  width: 56%;
+  height: 12px;
+}
+
+.skeleton-start-period .skeleton-archive-copy .skeleton-line:nth-child(2) {
+  width: 90%;
+  height: 11px;
+}
+
+.skeleton-back-button {
+  margin-bottom: 14px;
+  width: 142px;
+  height: 38px;
+}
+
+.skeleton-archive-detail {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton-archive-totals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.skeleton-archive-total {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+
+.skeleton-archive-total .skeleton-line:first-child {
+  width: 50%;
+  height: 10px;
+}
+
+.skeleton-archive-total .skeleton-line:last-child {
+  width: 75%;
+  height: 15px;
+}
+
+.skeleton-breakdown-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-outer);
+}
+
+.skeleton-breakdown-row .skeleton-line:first-child {
+  width: 92%;
+}
+
+.skeleton-breakdown-row .skeleton-line:nth-child(2) {
+  width: 38px;
+}
+
+.skeleton-breakdown-amount {
+  width: 52px;
+}
+
+.skeleton-archive-list {
+  display: grid;
+  gap: 12px;
+}
+
+.skeleton-archive-card {
+  gap: 9px;
+  pointer-events: none;
+}
+
+.skeleton-archive-card .skeleton-line:nth-child(2) {
+  height: 16px;
+}
+
+.skeleton-plans-segmented {
+  pointer-events: none;
+}
+
+.skeleton-plan-list {
+  gap: 12px;
+}
+
+.skeleton-plan-card {
+  pointer-events: none;
+}
+
+.skeleton-plan-heading,
+.skeleton-plan-values {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skeleton-edit-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+.skeleton-saving-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+}
+
+.skeleton-plan-values {
+  margin: 20px 0 10px;
+}
+
+.skeleton-progress {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.transfer-form-skeleton {
+  display: grid;
+  gap: 16px;
+}
+
+.skeleton-form-field {
+  display: grid;
+  gap: 8px;
+}
+
+.skeleton-form-field .skeleton-line {
+  width: 28%;
+  height: 10px;
+}
+
+.skeleton-form-input,
+.skeleton-form-amount {
+  width: 100%;
+  height: 48px;
+  border: 1px solid var(--input-border);
+  border-radius: 15px;
+  background: var(--input-bg);
+}
+
+.skeleton-form-amount {
+  height: 64px;
+}
+
+.skeleton-form-submit {
+  width: 100%;
+  height: 50px;
+  margin-top: 6px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #06b6d4, #2563eb);
+}
+
+@keyframes skeletonShimmer {
+  to {
+    transform: translateX(105%);
+  }
+}
+
+@keyframes skeletonFadeIn {
+  from {
+    opacity: 0.6;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-skeleton {
+    animation: none;
+  }
+
+  .skeleton-block::after {
+    animation: none;
+    transform: none;
+    opacity: 0.28;
+  }
+
+  .dynamic-island,
+  .dynamic-island.is-leaving,
+  .liquid-button-spinner,
+  .dynamic-island-spinner {
+    animation: none;
+  }
 }
 
 @keyframes slideUp {

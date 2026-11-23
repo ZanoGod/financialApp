@@ -26,8 +26,8 @@ if (!$isValid) {
 
 $rememberHours = (int) ($input['remember_hours'] ?? $config['default_remember_hours']);
 
-if (!in_array($rememberHours, [24, 48], true)) {
-    $rememberHours = 48;
+if (!in_array($rememberHours, [24, 72], true)) {
+    $rememberHours = 72;
 }
 
 $ttl = $rememberHours * 60 * 60;
