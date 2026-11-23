@@ -52,10 +52,16 @@ export const clearAuthToken = () => {
 };
 
 export const getAuthToken = () => {
-  const token = localStorage.getItem(TOKEN_KEY);
-  const storedExpiration = Number(
-    localStorage.getItem(TOKEN_EXPIRES_AT_KEY) ?? "0",
-  );
+  let token: string | null;
+  let storedExpiration: number;
+  try {
+    token = localStorage.getItem(TOKEN_KEY);
+    storedExpiration = Number(
+      localStorage.getItem(TOKEN_EXPIRES_AT_KEY) ?? "0",
+    );
+  } catch {
+    return null;
+  }
   // Older app versions saved the server's Unix timestamp in seconds.
   const expiresAt =
     storedExpiration > 0 && storedExpiration < 1_000_000_000_000

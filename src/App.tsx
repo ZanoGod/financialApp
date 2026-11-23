@@ -1436,11 +1436,6 @@ export default function App() {
       } catch {
         clearAuthToken();
         setUnlocked(false);
-        try {
-          clearAuthToken();
-        } catch {
-          // Continue to the PIN screen even when browser storage is unavailable.
-        }
         setSyncStatus("PIN required");
       } finally {
         setInitializing(false);
@@ -2485,6 +2480,8 @@ export default function App() {
         </div>
       </div>
     );
+  }
+
   if (initializing) {
     return <DashboardSkeleton darkMode={darkMode} />;
   }
@@ -2542,7 +2539,7 @@ export default function App() {
           title={title}
           syncStatus={syncStatus}
           isError={isError}
-          isSyncing={isRefreshing}
+          isSyncing={syncStatus === "Syncing..."}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((value) => !value)}
           onInstallHelp={() => setShowInstallHelp(true)}
@@ -2585,7 +2582,7 @@ export default function App() {
               Install MyFinanceApp
             </LoadingButton>
           )}
-          {initializing || isRefreshing ? (
+          {initializing || isRefreshing || syncStatus === "Syncing..." ? (
             <ScreenSkeleton
               activeTab={activeTab}
               recordsTab={recordsTab}
@@ -2596,47 +2593,6 @@ export default function App() {
               hasSelectedMonthlySummary={Boolean(selectedMonthlySummary)}
               hasActivePeriod={Boolean(activePeriod)}
             />
-          ) : (
-            <>
-              {activeTab === "home" && renderHome()}
-              {activeTab === "accounts" && renderAccounts()}
-              {activeTab === "records" && (
-                <div className="records-page">
-                  <div className="plans-segmented records-segmented">
-                    <button
-                      className={recordsTab === "history" ? "active" : ""}
-                      onClick={() => {
-                        setRecordsTab("history");
-                        setSelectedPeriod(null);
-                        setSelectedMonthlySummary(null);
-                      }}
-                    >
-                      History
-                    </button>
-                    <button
-                      className={recordsTab === "archive" ? "active" : ""}
-                      onClick={() => {
-                        setRecordsTab("archive");
-                        setSelectedPeriod(null);
-                        setSelectedMonthlySummary(null);
-                      }}
-                    >
-                      Archive
-                    </button>
-                  </div>
-                  {recordsTab === "history" ? renderHistory() : renderArchive()}
-                </div>
-              )}
-              {activeTab === "budgets" && renderPlans()}
-            </>
-          )}
-          {syncStatus === "Syncing..." ? (
-            <div className="manual-sync-skeleton">
-              <span className="visually-hidden" role="status">
-                Syncing your finance dashboard
-              </span>
-              <DashboardSkeletonContent />
-            </div>
           ) : (
             <>
               {activeTab === "home" && renderHome()}
