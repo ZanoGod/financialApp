@@ -20,6 +20,7 @@ import {
   Moon,
   Smartphone,
   LoaderCircle,
+  Search,
 } from "lucide-react";
 import "./App.css";
 import { useToast } from "./components/toastContext";
@@ -112,6 +113,47 @@ interface PinResponse {
 
 const formatMMK = (num: number) =>
   new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(num);
+
+const getAccountTypeIcon = (type: string) =>
+  type === "cash" ? Banknote : type === "ewallet" ? Wallet : Landmark;
+
+const AccountTypeIcon = ({ type, size = 17 }: { type: string; size?: number }) => {
+  const Icon = getAccountTypeIcon(type);
+  return <Icon size={size} />;
+};
+
+const groupExpensesByAccount = (
+  items: TransactionData[],
+  accounts: AccountData[],
+) => {
+  const grouped = new Map<
+    string,
+    { name: string; type: string; total: number; count: number }
+  >();
+  items
+    .filter((item) => item.type === "expense")
+    .forEach((item) => {
+      const name = item.account?.trim() || "Unassigned account";
+      const key = item.account_id ? `account-${item.account_id}` : name.toLowerCase();
+      const account = accounts.find(
+        (candidate) =>
+          candidate.id === item.account_id ||
+          candidate.name.toLowerCase() === name.toLowerCase(),
+      );
+      const current = grouped.get(key) ?? {
+        name,
+        type: account?.type ?? "bank",
+        total: 0,
+        count: 0,
+      };
+      current.total += Number(item.amount) || 0;
+      current.count += 1;
+      grouped.set(key, current);
+    });
+  return [...grouped.entries()]
+    .map(([key, value]) => ({ key, ...value }))
+    .sort((a, b) => b.total - a.total);
+};
 
 const formatInputValue = (value: string) => {
   const numeric = value.replace(/[^0-9]/g, "");
@@ -1264,6 +1306,9 @@ export default function App() {
   const [selectedMonthlySummary, setSelectedMonthlySummary] =
     useState<MonthlySummary | null>(null);
   const [historyFilter, setHistoryFilter] = useState("all");
+  const [historySearch, setHistorySearch] = useState("");
+  const [archiveDetailSearch, setArchiveDetailSearch] = useState("");
+  const [accountSearch, setAccountSearch] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<Event | null>(null);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
@@ -1904,96 +1949,158 @@ export default function App() {
     </div>
   );
 
-  const renderAccounts = () => (
-    <div className="page-content">
-      <div className="subheader-row">
-        <p>Manage bank balances & wallets</p>
-        <div className="button-group">
-          <button
-            className="secondary-action"
-            onClick={() => setTransferOpen(true)}
-          >
-            <ArrowRightLeft size={15} />
-            Transfer
-          </button>
-          <button
-            className="plans-add-button"
-            onClick={() => setAccountModal(true)}
-          >
-            <PlusCircle size={15} />
-            Add
-          </button>
+  const renderAccounts = () => {
+    const query = accountSearch.trim().toLowerCase();
+    const filteredAccounts = accounts.filter((account) =>
+      `${account.name} ${account.type} ${account.balance}`
+        .toLowerCase()
+        .includes(query),
+    );
+
+    return (
+      <div className="page-content">
+        <div className="subheader-row">
+          <p>Manage bank balances & wallets</p>
+          <div className="button-group">
+            <button
+              className="secondary-action"
+              onClick={() => setTransferOpen(true)}
+            >
+              <ArrowRightLeft size={15} />
+              Transfer
+            </button>
+            <button
+              className="plans-add-button"
+              onClick={() => setAccountModal(true)}
+            >
+              <PlusCircle size={15} />
+              Add
+            </button>
+          </div>
+        </div>
+
+        <label className="account-search">
+          <Search size={17} aria-hidden="true" />
+          <input
+            type="search"
+            value={accountSearch}
+            onChange={(event) => setAccountSearch(event.target.value)}
+            placeholder="Search accounts"
+            aria-label="Search accounts"
+          />
+          {accountSearch && (
+            <button
+              type="button"
+              onClick={() => setAccountSearch("")}
+              aria-label="Clear account search"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </label>
+
+        <div className="stack-list">
+          {filteredAccounts.map((account) => {
+            const Icon = getAccountTypeIcon(account.type);
+
+            return (
+              <SwipeableItem
+                key={account.id}
+                onDelete={() => deleteAccount(account.id)}
+                className="rounded-3xl shadow-sm"
+              >
+                <div className="account-list-card glass-surface rounded-2xl">
+                  <div className={`account-icon ${account.type}`}>
+                    <Icon size={21} />
+                  </div>
+                  <div className="account-list-info">
+                    <strong>{account.name}</strong>
+                    <span>{account.type}</span>
+                  </div>
+                  <strong>{formatMMK(account.balance)} MMK</strong>
+                </div>
+              </SwipeableItem>
+            );
+          })}
+          {accounts.length > 0 && !filteredAccounts.length && (
+            <div className="empty-state">No accounts match your search.</div>
+          )}
         </div>
       </div>
+    );
+  };
 
-      <div className="stack-list">
-        {accounts.map((account) => {
-          const Icon =
-            account.type === "cash"
-              ? Banknote
-              : account.type === "ewallet"
-                ? Wallet
-                : Landmark;
+  const renderHistory = () => {
+    const query = historySearch.trim().toLowerCase();
+    const visibleHistoryTransactions = transactions.filter((tx) => {
+      const matchesFilter =
+        historyFilter === "all" ||
+        (historyFilter === "unassigned"
+          ? !tx.period_id
+          : historyFilter === "active"
+            ? tx.period_id === activePeriod?.id
+            : tx.period_status === "archived");
+      const matchesSearch = [
+        tx.desc,
+        tx.account,
+        tx.category,
+        tx.date,
+        tx.period_name,
+        tx.type,
+        formatMMK(tx.amount),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+      return matchesFilter && matchesSearch;
+    });
 
-          return (
-            <SwipeableItem
-              key={account.id}
-              onDelete={() => deleteAccount(account.id)}
-              className="rounded-3xl shadow-sm"
+    return (
+      <div className="page-content">
+        <div className="subheader-block">
+          <h2>History</h2>
+          <p>All activity remains available here, including archived months.</p>
+        </div>
+
+        <div className="history-filters">
+          {[
+            ["all", "All"],
+            ["active", "Active"],
+            ["archived", "Archived"],
+            ["unassigned", "Unassigned"],
+          ].map(([value, label]) => (
+            <button
+              className={historyFilter === value ? "active" : ""}
+              key={value}
+              onClick={() => setHistoryFilter(value)}
             >
-              <div className="account-list-card glass-surface rounded-2xl">
-                <div className={`account-icon ${account.type}`}>
-                  <Icon size={21} />
-                </div>
-                <div className="account-list-info">
-                  <strong>{account.name}</strong>
-                  <span>{account.type}</span>
-                </div>
-                <strong>{formatMMK(account.balance)} MMK</strong>
-              </div>
-            </SwipeableItem>
-          );
-        })}
-      </div>
-    </div>
-  );
+              {label}
+            </button>
+          ))}
+        </div>
 
-  const renderHistory = () => (
-    <div className="page-content">
-      <div className="subheader-block">
-        <h2>History</h2>
-        <p>All activity remains available here, including archived months.</p>
-      </div>
+        <label className="records-search">
+          <Search size={17} aria-hidden="true" />
+          <input
+            type="search"
+            value={historySearch}
+            onChange={(event) => setHistorySearch(event.target.value)}
+            placeholder="Search transactions"
+            aria-label="Search transaction history"
+          />
+          {historySearch && (
+            <button
+              type="button"
+              onClick={() => setHistorySearch("")}
+              aria-label="Clear history search"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </label>
 
-      <div className="history-filters">
-        {[
-          ["all", "All"],
-          ["active", "Active"],
-          ["archived", "Archived"],
-          ["unassigned", "Unassigned"],
-        ].map(([value, label]) => (
-          <button
-            className={historyFilter === value ? "active" : ""}
-            key={value}
-            onClick={() => setHistoryFilter(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="transaction-card">
-        {transactions
-          .filter(
-            (tx) =>
-              historyFilter === "all" ||
-              (historyFilter === "unassigned"
-                ? !tx.period_id
-                : historyFilter === "active"
-                  ? tx.period_id === activePeriod?.id
-                  : tx.period_status === "archived"),
-          )
-          .map((tx, index) => (
+        <div className="transaction-card">
+          {visibleHistoryTransactions.map((tx, index) => (
             <SwipeableItem
               key={tx.id}
               onDelete={() => deleteTransaction(tx.id)}
@@ -2025,22 +2132,53 @@ export default function App() {
               </div>
             </SwipeableItem>
           ))}
-        {!transactions.some(
-          (tx) =>
-            historyFilter === "all" ||
-            (historyFilter === "unassigned"
-              ? !tx.period_id
-              : historyFilter === "active"
-                ? tx.period_id === activePeriod?.id
-                : tx.period_status === "archived"),
-        ) && (
-          <div className="empty-state">No transactions match this filter.</div>
-        )}
+          {!visibleHistoryTransactions.length && (
+            <div className="empty-state">
+              {query
+                ? "No transactions match your search."
+                : "No transactions match this filter."}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
-  const renderArchive = () => (
+  const renderArchive = () => {
+    const selectedPeriodTransactions = selectedPeriod
+      ? transactions.filter((tx) => tx.period_id === selectedPeriod.id)
+      : [];
+    const archiveQuery = archiveDetailSearch.trim().toLowerCase();
+    const visibleArchivedTransactions = selectedPeriodTransactions.filter(
+      (tx) =>
+        [
+          tx.desc,
+          tx.category,
+          tx.account,
+          tx.date,
+          tx.type,
+          formatMMK(tx.amount),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(archiveQuery),
+    );
+    const selectedMonthlyTransactions = selectedMonthlySummary
+      ? transactions.filter((tx) => {
+          const dateKey = tx.date?.slice(0, 7);
+          return (
+            dateKey ===
+            `${selectedMonthlySummary.year}-${String(selectedMonthlySummary.month).padStart(2, "0")}`
+          );
+        })
+      : [];
+    const accountExpenses = groupExpensesByAccount(
+      selectedPeriod ? selectedPeriodTransactions : selectedMonthlyTransactions,
+      accounts,
+    );
+    const largestAccountExpense = accountExpenses[0]?.total || 0;
+
+    return (
     <div className="page-content">
       {!selectedPeriod &&
         !selectedMonthlySummary &&
@@ -2119,6 +2257,36 @@ export default function App() {
               </div>
             </div>
           </div>
+          {accountExpenses.length > 0 && (
+            <section className="account-expense-report" aria-label="Expenses by account">
+              <div className="account-expense-heading">
+                <div>
+                  <span>SPENDING BREAKDOWN</span>
+                  <h3>Expenses by account</h3>
+                </div>
+                <strong>{accountExpenses.length} accounts</strong>
+              </div>
+              <div className="account-expense-grid">
+                {accountExpenses.map((account) => (
+                  <article className="account-expense-card" key={account.key}>
+                    <div className="account-expense-card-top">
+                      <span className={`account-expense-icon ${account.type}`}>
+                        <AccountTypeIcon type={account.type} />
+                      </span>
+                      <span className="account-expense-transactions">
+                        {account.count} {account.count === 1 ? "expense" : "expenses"}
+                      </span>
+                    </div>
+                    <strong className="account-expense-name">{account.name}</strong>
+                    <b>{formatMMK(account.total)}</b>
+                    <div className="account-expense-track" aria-hidden="true">
+                      <span style={{ width: `${Math.max(8, (account.total / largestAccountExpense) * 100)}%` }} />
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
           {!!selectedMonthlySummary.category_breakdown?.length && (
             <section className="legacy-breakdown">
               <h3>Category breakdown</h3>
@@ -2157,6 +2325,7 @@ export default function App() {
               onClick={() => {
                 setSelectedPeriod(null);
                 setSelectedMonthlySummary(null);
+                setArchiveDetailSearch("");
               }}
             >
               ← All archived periods
@@ -2191,10 +2360,65 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <div className="transaction-card">
-              {transactions
-                .filter((tx) => tx.period_id === selectedPeriod.id)
-                .map((tx) => (
+            {accountExpenses.length > 0 && (
+              <section className="account-expense-report" aria-label="Expenses by account">
+                <div className="account-expense-heading">
+                  <div>
+                    <span>SPENDING BREAKDOWN</span>
+                    <h3>Expenses by account</h3>
+                  </div>
+                  <strong>{accountExpenses.length} accounts</strong>
+                </div>
+                <div className="account-expense-grid">
+                  {accountExpenses.map((account) => (
+                    <article className="account-expense-card" key={account.key}>
+                      <div className="account-expense-card-top">
+                      <span className={`account-expense-icon ${account.type}`}>
+                        <AccountTypeIcon type={account.type} />
+                      </span>
+                        <span className="account-expense-transactions">
+                          {account.count} {account.count === 1 ? "expense" : "expenses"}
+                        </span>
+                      </div>
+                      <strong className="account-expense-name">{account.name}</strong>
+                      <b>{formatMMK(account.total)}</b>
+                      <div className="account-expense-track" aria-hidden="true">
+                        <span style={{ width: `${Math.max(8, (account.total / largestAccountExpense) * 100)}%` }} />
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+            <div className="transaction-card archived-transactions">
+              <div className="archived-transactions-heading">
+                <h3>All transactions</h3>
+                <span>
+                  {archiveQuery
+                    ? `${visibleArchivedTransactions.length} of ${selectedPeriodTransactions.length}`
+                    : `${selectedPeriodTransactions.length} records`}
+                </span>
+              </div>
+              <label className="records-search archive-records-search">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={archiveDetailSearch}
+                  onChange={(event) => setArchiveDetailSearch(event.target.value)}
+                  placeholder="Search this report"
+                  aria-label="Search archived report transactions"
+                />
+                {archiveDetailSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setArchiveDetailSearch("")}
+                    aria-label="Clear archived report search"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </label>
+              {visibleArchivedTransactions.map((tx) => (
                   <div className="transaction-row" key={tx.id}>
                     <div className={`transaction-icon ${tx.type}`}>
                       <span>{tx.type === "income" ? "+" : "−"}</span>
@@ -2211,6 +2435,13 @@ export default function App() {
                     </strong>
                   </div>
                 ))}
+              {!visibleArchivedTransactions.length && (
+                <div className="empty-state">
+                  {archiveQuery
+                    ? "No transactions match your search."
+                    : "No transactions were saved in this period."}
+                </div>
+              )}
             </div>
           </>
         ) : (
@@ -2230,6 +2461,7 @@ export default function App() {
                 onClick={() => {
                   setSelectedMonthlySummary(null);
                   setSelectedPeriod(period);
+                  setArchiveDetailSearch("");
                 }}
               >
                 <span>
@@ -2291,7 +2523,8 @@ export default function App() {
           </>
         ))}
     </div>
-  );
+    );
+  };
 
   const renderPlans = () => (
     <div className="page-content">
